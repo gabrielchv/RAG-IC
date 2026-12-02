@@ -67,6 +67,12 @@ class Settings(BaseSettings):
 
     # --- Misc --------------------------------------------------------------
     log_level: str = "INFO"
+    #: Requests per minute per client address, averaged over time. 0 disables
+    #: the limiter (useful for a benchmark run).
+    ask_rate_limit_per_minute: int = Field(default=20, ge=0)
+    #: How many requests a client may make back-to-back before the average
+    #: applies. A burst above 1 keeps the UI responsive during normal use.
+    ask_rate_limit_burst: int = Field(default=5, ge=1)
     #: Comma-separated origins allowed to reach the token-spending endpoints
     #: besides the app's own host. Empty means same-origin only. Needed only if
     #: the UI is served from a different origin than the API.

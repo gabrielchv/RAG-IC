@@ -22,6 +22,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from rag_ic.api.origin import origin_is_trusted
+from rag_ic.api.rate_limit import RateLimiter
 from rag_ic.config import RetrievalStrategy, Settings, get_settings
 from rag_ic.logging_setup import configure_logging
 from rag_ic.models import AnswerResult, ScoredChunk
@@ -64,6 +65,7 @@ class AppState:
     pipeline: RagPipeline | None = None
     settings: Settings | None = None
     startup_error: str | None = None
+    ask_limiter: RateLimiter | None = None
 
 
 state = AppState()
@@ -74,6 +76,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     configure_logging(settings.log_level)
     state.settings = settings
+    state.ask_limiter = (
+        RateLimiter(
+            capacity=settings.ask_rate_limit_burst,
+            refill_per_second=settings.ask_rate_limit_per_minute / 60.0,
+        )
+        if settings.ask_rate_limit_per_minute > 0
+        else None
+    )
     try:
         state.pipeline = build_pipeline(settings)
     except Exception as exc:
@@ -106,6 +116,26 @@ def require_trusted_origin(request: Request) -> None:
         allowed_origins=[origin for origin in allowed if origin],
     ):
         raise HTTPException(status_code=403, detail="origem não permitida")
+
+
+def require_ask_budget(request: Request) -> None:
+    """Charges one token to the caller's address before generation starts.
+
+    Retrieval-only endpoints are deliberately excluded: they cost no tokens and
+    are the tool used to inspect the index by hand.
+    """
+    limiter = state.ask_limiter
+    if limiter is None:
+        return
+
+    key = request.client.host if request.client else "unknown"
+    decision = limiter.check(key)
+    if not decision.allowed:
+        raise HTTPException(
+            status_code=429,
+            detail="muitas perguntas em pouco tempo; tente de novo em instantes",
+            headers={"Retry-After": str(decision.retry_after_seconds)},
+        )
 
 
 def require_pipeline() -> RagPipeline:
@@ -146,7 +176,11 @@ async def config() -> ConfigResponse:
     )
 
 
-@app.post("/api/ask", response_model=AnswerResult, dependencies=[Depends(require_trusted_origin)])
+@app.post(
+    "/api/ask",
+    response_model=AnswerResult,
+    dependencies=[Depends(require_trusted_origin), Depends(require_ask_budget)],
+)
 async def ask(request: AskRequest) -> AnswerResult:
     """Blocking variant: one JSON response with the answer and its sources."""
     pipeline = require_pipeline()
@@ -176,7 +210,10 @@ def _sse(event: str, data: dict[str, object]) -> str:
     return f"event: {event}\ndata: {payload}\n\n"
 
 
-@app.get("/api/ask/stream", dependencies=[Depends(require_trusted_origin)])
+@app.get(
+    "/api/ask/stream",
+    dependencies=[Depends(require_trusted_origin), Depends(require_ask_budget)],
+)
 async def ask_stream(
     q: str = Query(min_length=3, max_length=MAX_QUESTION_LENGTH),
     top_k: int | None = Query(default=None, ge=1, le=20),
