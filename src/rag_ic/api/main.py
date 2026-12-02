@@ -16,11 +16,12 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from rag_ic.api.origin import origin_is_trusted
 from rag_ic.config import RetrievalStrategy, Settings, get_settings
 from rag_ic.logging_setup import configure_logging
 from rag_ic.models import AnswerResult, ScoredChunk
@@ -92,6 +93,21 @@ app = FastAPI(
 )
 
 
+def require_trusted_origin(request: Request) -> None:
+    """Refuses a cross-origin call to an endpoint that spends model tokens.
+
+    See :mod:`rag_ic.api.origin` for why this matters most on the GET stream.
+    """
+    settings = state.settings
+    allowed = [part.strip() for part in (settings.allowed_origins if settings else "").split(",")]
+    if not origin_is_trusted(
+        origin=request.headers.get("origin"),
+        host=request.headers.get("host"),
+        allowed_origins=[origin for origin in allowed if origin],
+    ):
+        raise HTTPException(status_code=403, detail="origem não permitida")
+
+
 def require_pipeline() -> RagPipeline:
     if state.pipeline is None:
         raise HTTPException(
@@ -130,7 +146,7 @@ async def config() -> ConfigResponse:
     )
 
 
-@app.post("/api/ask", response_model=AnswerResult)
+@app.post("/api/ask", response_model=AnswerResult, dependencies=[Depends(require_trusted_origin)])
 async def ask(request: AskRequest) -> AnswerResult:
     """Blocking variant: one JSON response with the answer and its sources."""
     pipeline = require_pipeline()
@@ -160,7 +176,7 @@ def _sse(event: str, data: dict[str, object]) -> str:
     return f"event: {event}\ndata: {payload}\n\n"
 
 
-@app.get("/api/ask/stream")
+@app.get("/api/ask/stream", dependencies=[Depends(require_trusted_origin)])
 async def ask_stream(
     q: str = Query(min_length=3, max_length=MAX_QUESTION_LENGTH),
     top_k: int | None = Query(default=None, ge=1, le=20),
@@ -176,7 +192,9 @@ async def ask_stream(
     return StreamingResponse(
         event_stream(),
         media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        # `no-store` as well as `no-cache`: an answer is specific to its
+        # question, and a shared cache must not keep or replay it.
+        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
     )
 
 

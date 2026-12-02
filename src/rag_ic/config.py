@@ -67,6 +67,10 @@ class Settings(BaseSettings):
 
     # --- Misc --------------------------------------------------------------
     log_level: str = "INFO"
+    #: Comma-separated origins allowed to reach the token-spending endpoints
+    #: besides the app's own host. Empty means same-origin only. Needed only if
+    #: the UI is served from a different origin than the API.
+    allowed_origins: str = ""
 
     @property
     def company_docs_dir(self) -> Path:
