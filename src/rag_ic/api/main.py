@@ -15,10 +15,10 @@ import json
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, StreamingResponse
-from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from rag_ic.api.origin import origin_is_trusted
@@ -235,14 +235,39 @@ async def ask_stream(
     )
 
 
-_settings_for_static = get_settings()
-if _settings_for_static.web_dir.is_dir():
-    app.mount(
-        "/static",
-        StaticFiles(directory=_settings_for_static.web_dir),
-        name="static",
-    )
+def _web_dir() -> Path:
+    """The static UI directory, resolved per request.
 
-    @app.get("/", include_in_schema=False)
-    async def index() -> FileResponse:
-        return FileResponse(_settings_for_static.web_dir / "index.html")
+    The mount used to be registered at import time and only if the directory
+    happened to exist then — so importing this module had a side effect (reading
+    `.env` and validating settings) that ran before logging was configured, and a
+    UI directory created after import was never served. Resolving it here keeps
+    module import inert and makes the routes unconditional.
+    """
+    settings = state.settings or get_settings()
+    return settings.web_dir.resolve()
+
+
+@app.get("/", include_in_schema=False)
+async def index() -> FileResponse:
+    page = _web_dir() / "index.html"
+    if not page.is_file():
+        raise HTTPException(status_code=404, detail="interface web não encontrada")
+    return FileResponse(page)
+
+
+@app.get("/static/{asset:path}", include_in_schema=False)
+async def static_asset(asset: str) -> FileResponse:
+    """Serves `web/` with the traversal check written out explicitly.
+
+    `StaticFiles` would also refuse `..`, but it is constructed once from a
+    directory chosen at import; this route resolves the root per request and
+    checks containment itself, which is the property worth being able to read.
+    """
+    root = _web_dir()
+    target = (root / asset).resolve()
+
+    if not target.is_relative_to(root) or not target.is_file():
+        raise HTTPException(status_code=404, detail="arquivo não encontrado")
+
+    return FileResponse(target)
