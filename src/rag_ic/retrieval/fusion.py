@@ -33,11 +33,20 @@ def reciprocal_rank_fusion(
     """
     fused: dict[int, float] = {}
     for ranked_indices in rankings.values():
-        for rank, index in enumerate(ranked_indices, start=1):
+        # De-duplicate *before* numbering, so a chunk listed twice contributes
+        # once at the rank it would have had in a clean list. Numbering the raw
+        # list and skipping repeats later would leave the duplicates consuming
+        # positions, and every chunk behind them would be scored as if it had
+        # ranked worse than it did.
+        for rank, index in enumerate(dict.fromkeys(ranked_indices), start=1):
             fused[index] = fused.get(index, 0.0) + 1.0 / (k + rank)
     return fused
 
 
 def ranks_by_index(ranked_indices: Sequence[int]) -> dict[int, int]:
-    """1-based rank of each index in a ranked list, for display in the inspector."""
-    return {index: rank for rank, index in enumerate(ranked_indices, start=1)}
+    """1-based rank of each index in a ranked list, for display in the inspector.
+
+    Duplicates are collapsed first, matching what `reciprocal_rank_fusion`
+    scores, so the inspector shows the same numbers the ranking used.
+    """
+    return {index: rank for rank, index in enumerate(dict.fromkeys(ranked_indices), start=1)}

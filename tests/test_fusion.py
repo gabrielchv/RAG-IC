@@ -37,3 +37,33 @@ def test_empty_rankings_produce_no_scores():
 
 def test_ranks_by_index_is_one_based():
     assert ranks_by_index([5, 9, 2]) == {5: 1, 9: 2, 2: 3}
+
+
+def test_a_duplicate_index_is_counted_once() -> None:
+    """A retriever that lists a chunk twice must not double its weight.
+
+    Rank fusion is a vote. A duplicate is one source voting twice for the same
+    document, and silently promoting it turns a retriever bug into a ranking
+    decision nobody made.
+    """
+    duplicated = reciprocal_rank_fusion({"dense": [1, 1, 2]}, k=60)
+    clean = reciprocal_rank_fusion({"dense": [1, 2]}, k=60)
+
+    assert duplicated == clean
+
+
+def test_a_duplicate_keeps_its_best_rank() -> None:
+    # [1, 2, 1]: index 1 appears first at rank 1, so it keeps 1/(60+1).
+    fused = reciprocal_rank_fusion({"dense": [1, 2, 1]}, k=60)
+    assert fused[1] == pytest.approx(1 / 61)
+    assert fused[2] == pytest.approx(1 / 62)
+
+
+def test_duplicates_across_retrievers_still_add_up() -> None:
+    """The same chunk found by both retrievers is exactly what fusion rewards."""
+    fused = reciprocal_rank_fusion({"dense": [7], "bm25": [7]}, k=60)
+    assert fused[7] == pytest.approx(2 / 61)
+
+
+def test_ranks_by_index_keeps_the_first_rank() -> None:
+    assert ranks_by_index([4, 5, 4]) == {4: 1, 5: 2}
