@@ -136,3 +136,8 @@ class AnswerResult(BaseModel):
     strategy: str
     retrieval_ms: float
     generation_ms: float
+    #: Source numbers the answer cited, in first-appearance order.
+    citations: list[int] = Field(default_factory=list)
+    #: Cited numbers with no matching retrieved source. Non-empty means the
+    #: answer references a chunk the user was never shown.
+    invalid_citations: list[int] = Field(default_factory=list)

@@ -14,6 +14,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel
 
+from rag_ic.citations import validate_citations
 from rag_ic.config import RetrievalStrategy, Settings
 from rag_ic.embeddings.base import EmbeddingProvider
 from rag_ic.embeddings.local_e5 import E5EmbeddingProvider
@@ -95,9 +96,18 @@ class RagPipeline:
         text = await self.llm.generate(self._system_prompt, build_user_prompt(question, sources))
         generation_ms = (time.perf_counter() - started) * 1000
 
+        answer = text.strip()
+        citations = validate_citations(answer, len(sources))
+        if citations.invalid:
+            logger.warning(
+                "resposta citou fontes inexistentes: %s (de %d trechos recuperados)",
+                citations.invalid,
+                len(sources),
+            )
+
         return AnswerResult(
             question=question,
-            answer=text.strip(),
+            answer=answer,
             refused=is_refusal(text),
             sources=sources,
             provider=self.llm.name,
@@ -105,6 +115,8 @@ class RagPipeline:
             strategy=strategy,
             retrieval_ms=retrieval_ms,
             generation_ms=generation_ms,
+            citations=citations.cited,
+            invalid_citations=citations.invalid,
         )
 
     async def answer_stream(
@@ -148,6 +160,7 @@ class RagPipeline:
             return
 
         answer = "".join(collected)
+        citations = validate_citations(answer, len(sources))
         yield StreamEvent(
             event="done",
             data={
@@ -156,6 +169,10 @@ class RagPipeline:
                 "provider": self.llm.name,
                 "model": self.llm.model,
                 "chars": len(answer),
+                # Same validation as the JSON path, so a streaming client is not
+                # the one place an invented citation goes unnoticed.
+                "citations": citations.cited,
+                "invalid_citations": citations.invalid,
             },
         )
 
