@@ -27,7 +27,11 @@ class Settings(BaseSettings):
     )
 
     # --- Tenancy -----------------------------------------------------------
-    company: str = "aurora"
+    #: Used as a directory name under ``data/`` and ``index/``, so it is
+    #: restricted to a slug. Without that, ``RAG_COMPANY=../../etc`` would make
+    #: every path derived below point outside the project, and the loader would
+    #: happily read whatever it found there.
+    company: str = Field(default="aurora", pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$")
     company_display_name: str = "Metalúrgica Aurora Ltda."
     data_dir: Path = PROJECT_ROOT / "data"
     index_dir: Path = PROJECT_ROOT / "index"
