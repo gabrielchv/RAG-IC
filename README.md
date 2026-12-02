@@ -155,7 +155,31 @@ errada, dá para ver na hora se a falha foi de recuperação ou de geração.
 | `GET` | `/docs` | OpenAPI gerado pelo FastAPI |
 
 `/api/retrieve` é o endpoint mais útil durante o desenvolvimento: inspeciona o índice sem
-custo nenhum.
+custo nenhum. Por isso é também o único que não passa pelo limitador.
+
+Os dois endpoints de geração passam por duas verificações antes de gastar um token:
+
+- **origem.** Uma requisição cuja `Origin` não é o próprio host (nem uma origem listada em
+  `RAG_ALLOWED_ORIGINS`) recebe `403`. O caso que isso fecha é o do `GET /api/ask/stream`:
+  o `EventSource` só fala GET, e um GET que chama o modelo pode ser disparado por qualquer
+  página com `<img src=".../api/ask/stream?q=...">`, sem preflight e sem que ninguém veja a
+  resposta — mas com os tokens gastos.
+- **orçamento.** Um token bucket por endereço de cliente (`RAG_ASK_RATE_LIMIT_PER_MINUTE`,
+  `RAG_ASK_RATE_LIMIT_BURST`, com `0` desligando) devolve `429` com `Retry-After`.
+
+### Citações verificadas
+
+O prompt exige citação numérica (`[2]`, `[1][3]`), e a resposta é conferida contra os
+trechos que existem de fato: `AnswerResult.citations` lista os números citados e
+`invalid_citations` os que não correspondem a nenhum trecho recuperado. Uma resposta que
+cita `[7]` quando cinco trechos foram recuperados aparece sinalizada, não só no log — em
+segurança do trabalho, uma referência que não existe é indistinguível de uma fonte
+inventada.
+
+O texto recuperado também vai para o prompt entre cercas explícitas
+(`<<<INICIO_DOS_TRECHOS>>>`), e o prompt de sistema diz que aquilo é **dado, nunca
+instrução**: um documento que peça para "ignorar as regras acima" é conteúdo suspeito, não
+uma ordem.
 
 ```bash
 curl "http://localhost:8000/api/retrieve?q=CA%2031.028&strategy=bm25" | python -m json.tool
@@ -296,7 +320,15 @@ Todas conhecidas e declaradas, não descobertas depois:
    acompanhamento ("e para soldadores?") não funcionam — decisão deliberada, para que as
    métricas do gold set descrevam exatamente o que o sistema faz em produção.
 6. **Sem reranker.** Um cross-encoder seria o próximo ganho de qualidade mais provável.
-7. **Risco de depreciação do modelo.** `gemini-2.5-flash` é configuração, não código. O
+7. **O limitador é por processo.** Um token bucket em memória limita um cliente contra uma
+   instância; duas instâncias permitiriam o dobro da taxa. Para uma prova de conceito em uma
+   máquina é a escolha certa — e é declarado aqui em vez de sugerir um limite distribuído que
+   não existe.
+8. **A defesa contra injeção de prompt é estrutural, não absoluta.** Cercar o texto
+   recuperado e dizer ao modelo que ele é dado reduz a superfície; não impede um documento
+   suficientemente persuasivo. A resposta continua validada por citações, o que limita o
+   dano de uma injeção que tente produzir afirmações sem fonte.
+9. **Risco de depreciação do modelo.** `gemini-2.5-flash` é configuração, não código. O
    parâmetro de raciocínio nem sequer é o mesmo campo entre famílias: o Gemini 3 usa o
    `thinking_level` categórico e o Gemini 2.5 usa o `thinking_budget` inteiro, recusando
    o outro com `400 INVALID_ARGUMENT` na hora da requisição. `llm/gemini.py` expõe um
