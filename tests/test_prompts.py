@@ -69,3 +69,45 @@ def test_strip_refusal_marker_leaves_the_explanation():
 def test_strip_refusal_marker_is_a_noop_on_normal_answers():
     answer = "A troca é semestral [1]."
     assert strip_refusal_marker(answer) == answer
+
+
+def test_is_refusal_tolerates_markdown_around_the_marker() -> None:
+    marker = INSUFFICIENT_CONTEXT_MARKER
+    for answer in (
+        f"**{marker}**\nFalta a ficha técnica.",
+        f"## {marker}\nFalta a ficha técnica.",
+        f"> {marker}\nFalta a ficha técnica.",
+        f"- {marker}: falta a ficha técnica.",
+        f"\n\n   {marker}\nFalta a ficha técnica.",
+    ):
+        assert is_refusal(answer), answer
+
+
+def test_is_refusal_still_ignores_a_mid_answer_mention() -> None:
+    marker = INSUFFICIENT_CONTEXT_MARKER
+    assert not is_refusal(f"A troca é semestral [1]. Não é caso de {marker}.")
+    assert not is_refusal(f"O marcador {marker} é usado quando falta contexto.")
+
+
+def test_strip_refusal_marker_handles_formatted_markers() -> None:
+    marker = INSUFFICIENT_CONTEXT_MARKER
+    assert strip_refusal_marker(f"**{marker}**\nProcure a Coordenação.") == (
+        "Procure a Coordenação."
+    )
+    assert strip_refusal_marker(f"## {marker}\nProcure a Coordenação.") == (
+        "Procure a Coordenação."
+    )
+
+
+def test_strip_matches_is_refusal() -> None:
+    """The two must agree: a marker that `is_refusal` sees must be strippable."""
+    marker = INSUFFICIENT_CONTEXT_MARKER
+    for answer in (
+        f"{marker}\nFalta.",
+        f"**{marker}**\nFalta.",
+        f"> {marker}\nFalta.",
+        "Resposta normal [1].",
+        f"A resposta cita {marker} no meio.",
+    ):
+        stripped = strip_refusal_marker(answer)
+        assert (stripped != answer) == is_refusal(answer), answer

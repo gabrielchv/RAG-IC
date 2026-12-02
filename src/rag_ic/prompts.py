@@ -74,15 +74,53 @@ def build_user_prompt(question: str, sources: Sequence[ScoredChunk]) -> str:
     return f"TRECHOS:\n\n{format_sources(sources)}\n\nPERGUNTA: {question.strip()}"
 
 
+#: Characters a model wraps the marker in when it decides to format it:
+#: ``**CONTEXTO_INSUFICIENTE**``, ``## CONTEXTO…``, ``> CONTEXTO…``,
+#: ``- CONTEXTO…``, ``"CONTEXTO…"``.
+_DECORATION = "\"'`*_#>~•-–—:.\t\r\n "
+
+
+def _first_meaningful_line(answer: str) -> str | None:
+    for line in answer.splitlines():
+        if line.strip():
+            return line
+    return None
+
+
+def _starts_with_marker(line: str) -> bool:
+    """The marker, allowing formatting characters in front of it.
+
+    The check is anchored at the start of the line on purpose. Searching the
+    whole answer would turn a legitimate reply that merely *mentions* the marker
+    — "não é caso de CONTEXTO_INSUFICIENTE" — into a refusal, which would hide a
+    real answer.
+    """
+    return line.lstrip(_DECORATION).upper().startswith(INSUFFICIENT_CONTEXT_MARKER)
+
+
 def is_refusal(answer: str) -> bool:
-    """Whether the model declared the retrieved context insufficient."""
-    return answer.lstrip().upper().startswith(INSUFFICIENT_CONTEXT_MARKER)
+    """Whether the model declared the retrieved context insufficient.
+
+    The contract is "the marker is the first thing on the first non-empty line",
+    and formatting around it is tolerated: a model that emits ``##`` or bold
+    around the token still means it. Leading blank lines are ignored because the
+    stream and the non-streaming path do not always agree on trimming.
+    """
+    line = _first_meaningful_line(answer)
+    return line is not None and _starts_with_marker(line)
 
 
 def strip_refusal_marker(answer: str) -> str:
-    """Remove the marker line so the UI can show the explanation on its own."""
-    stripped = answer.lstrip()
-    if not stripped.upper().startswith(INSUFFICIENT_CONTEXT_MARKER):
+    """Remove the marker line so the UI can show the explanation on its own.
+
+    Returns the answer untouched when the marker is not at the start of the
+    first meaningful line — the same condition `is_refusal` uses, so the two can
+    never disagree about whether this is a refusal.
+    """
+    line = _first_meaningful_line(answer)
+    if line is None or not _starts_with_marker(line):
         return answer
-    remainder = stripped[len(INSUFFICIENT_CONTEXT_MARKER) :]
-    return remainder.lstrip(" :.\n")
+
+    index = answer.upper().find(INSUFFICIENT_CONTEXT_MARKER)
+    remainder = answer[index + len(INSUFFICIENT_CONTEXT_MARKER) :]
+    return remainder.lstrip(_DECORATION)
